@@ -7,6 +7,12 @@ $dbname = "vk_database";
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
+date_default_timezone_set('Asia/Kolkata');
+
+/* try {
+    // Pass $dbname directly to mysqli() for live servers
+    $conn = new mysqli($host, $user, $pass, $dbname);
+    $conn->set_charset("utf8mb4"); */
 try {
     $conn = new mysqli($host, $user, $pass);
     $conn->set_charset("utf8mb4");
