@@ -1,9 +1,9 @@
 <?php
-// CORS & JSON Headers for React Web / Mobile App Integration
+ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, Accept');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -12,7 +12,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 require 'db.php';
 
-// Load live settings from settings.json (synced with admin.php)
 $default_cfg = [
     'ac_name'         => 'VK Crackers',
     'ac_no'           => '000000000000',
@@ -37,7 +36,6 @@ $disabled_list = isset($cfg['disabled_ids']) && is_array($cfg['disabled_ids'])
     ? array_map('intval', $cfg['disabled_ids'])
     : [];
 
-// Resolve route from ?route=... OR clean URL path (/api/catalog, /api/orders, etc.)
 $route = trim((string)($_GET['route'] ?? ''), '/');
 if ($route === '') {
     $uri_path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
@@ -46,7 +44,6 @@ if ($route === '') {
     }
 }
 
-// Helper: Map PHP DB category names to React App CrackerCategory union types
 function map_app_category(string $db_cat): string {
     $c = strtolower(trim($db_cat));
     if (strpos($c, 'sparkler') !== false) return 'Sparklers';
@@ -84,7 +81,6 @@ function parse_pack_size(string $name): string {
     return '1 Box';
 }
 
-// Helper: Format DB product row into React CrackerProduct interface
 function format_cracker_product(array $row, float $disc_pct, array $disabled_list): array {
     $id      = (int)$row['id'];
     $mrp     = (int)$row['mrp'];
@@ -116,7 +112,6 @@ function format_cracker_product(array $row, float $disc_pct, array $disabled_lis
     ];
 }
 
-// Helper: Map PHP order status to React OrderStatus
 function map_app_order_status(string $db_status): string {
     switch (trim($db_status)) {
         case 'Delivered':  return 'Delivered';
@@ -127,7 +122,6 @@ function map_app_order_status(string $db_status): string {
     }
 }
 
-// Helper: Convert MySQL orders row into React OrderRecord
 function format_order_record(array $ord, array $prod_lookup): array {
     $items_text = (string)($ord['items_text'] ?? '');
     $lines      = explode("\n", trim($items_text));
@@ -208,9 +202,7 @@ function format_order_record(array $ord, array $prod_lookup): array {
     ];
 }
 
-// =========================================================================
 // ROUTE 1: GET /api/catalog
-// =========================================================================
 if ($route === 'catalog' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     $products = [];
     $res = $conn->query("SELECT * FROM products ORDER BY cat, id");
@@ -223,9 +215,7 @@ if ($route === 'catalog' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     exit;
 }
 
-// =========================================================================
 // ROUTE 2: GET /api/settings
-// =========================================================================
 if ($route === 'settings' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     $first_banner = $cfg['banners'][0] ?? [];
     $banner_msg   = str_replace(
@@ -267,17 +257,13 @@ if ($route === 'settings' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     exit;
 }
 
-// =========================================================================
 // ROUTE 3: GET /api/reviews
-// =========================================================================
 if ($route === 'reviews' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     echo json_encode(['summaries' => new stdClass()]);
     exit;
 }
 
-// =========================================================================
-// ROUTE 4: GET /api/admin/session & POST /api/admin/login / logout
-// =========================================================================
+// ROUTE 4: ADMIN SESSION
 if ($route === 'admin/session') {
     echo json_encode([
         'authenticated'           => false,
@@ -286,29 +272,7 @@ if ($route === 'admin/session') {
     exit;
 }
 
-if ($route === 'admin/login' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $input = json_decode(file_get_contents('php://input'), true) ?: [];
-    $pass  = (string)($input['password'] ?? '');
-    if (($ADMIN_PASS ?? '') !== '' && hash_equals((string)$ADMIN_PASS, $pass)) {
-        echo json_encode([
-            'token'    => hash('sha256', $ADMIN_PASS . date('Y-m-d')),
-            'username' => 'Admin'
-        ]);
-    } else {
-        http_response_code(401);
-        echo json_encode(['error' => 'Invalid admin password.']);
-    }
-    exit;
-}
-
-if ($route === 'admin/logout') {
-    echo json_encode(['ok' => true]);
-    exit;
-}
-
-// =========================================================================
-// ROUTE 5: GET /api/orders?q=... (Track Order)
-// =========================================================================
+// ROUTE 5: GET /api/orders?q=...
 if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     $q      = trim((string)($_GET['q'] ?? ''));
     $clean  = strtoupper(preg_replace('/[^a-zA-Z0-9]/', '', $q));
@@ -352,11 +316,10 @@ if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'GET') {
     exit;
 }
 
-// =========================================================================
 // ROUTE 6: POST /api/orders (Create New Order from React App)
-// =========================================================================
 if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $input = json_decode(file_get_contents('php://input'), true);
+    $raw   = file_get_contents('php://input');
+    $input = json_decode($raw, true);
     if (!is_array($input)) {
         http_response_code(400);
         echo json_encode(['error' => 'Invalid JSON request body.']);
@@ -382,7 +345,6 @@ if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // Load DB products keyed by ID
     $db_products = [];
     $pres = $conn->query("SELECT * FROM products ORDER BY cat, id");
     if ($pres) {
@@ -400,25 +362,39 @@ if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     foreach ($req_items as $item) {
         $pid = (string)($item['productId'] ?? '');
         $qty = max(0, min(200, (int)($item['quantity'] ?? 0)));
-        if ($qty <= 0 || !isset($db_products[$pid])) {
+        if ($qty <= 0) {
             continue;
         }
-        $p        = $db_products[$pid];
-        $mrp      = (int)$p['mrp'];
-        $rate     = $DISC_PCT > 0 ? (int)round($mrp - ($mrp * $DISC_PCT / 100)) : (int)$p['price'];
-        $line_tot = $rate * $qty;
-        $app_cat  = map_app_category((string)$p['cat']);
+
+        if (isset($db_products[$pid])) {
+            $p        = $db_products[$pid];
+            $mrp      = (int)$p['mrp'];
+            $rate     = $DISC_PCT > 0 ? (int)round($mrp - ($mrp * $DISC_PCT / 100)) : (int)$p['price'];
+            $line_tot = $rate * $qty;
+            $app_cat  = map_app_category((string)$p['cat']);
+            $pname    = (string)$p['name'];
+            $code     = 'VK-' . str_pad($pid, 3, '0', STR_PAD_LEFT);
+            $pack     = parse_pack_size($pname);
+        } else {
+            $pname    = trim((string)($item['name'] ?? ('Item #' . $pid)));
+            $mrp      = (int)($item['mrp'] ?? 100);
+            $rate     = (int)($item['unitPrice'] ?? 50);
+            $line_tot = $rate * $qty;
+            $app_cat  = 'Novelties & Fountains';
+            $code     = 'VK-APP';
+            $pack     = '1 Box';
+        }
 
         $mrp_total += ($mrp * $qty);
         $subtotal  += $line_tot;
 
-        $items_summary .= "{$idx}. {$p['name']} x {$qty} = ₹{$line_tot}\n";
+        $items_summary .= "{$idx}. {$pname} x {$qty} = ₹{$line_tot}\n";
         $line_items[] = [
             'productId' => $pid,
-            'code'      => 'VK-' . str_pad($pid, 3, '0', STR_PAD_LEFT),
-            'name'      => (string)$p['name'],
+            'code'      => $code,
+            'name'      => $pname,
             'category'  => $app_cat,
-            'packSize'  => parse_pack_size((string)$p['name']),
+            'packSize'  => $pack,
             'mrp'       => $mrp,
             'unitPrice' => $rate,
             'quantity'  => $qty,
@@ -429,7 +405,7 @@ if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (empty($line_items)) {
         http_response_code(400);
-        echo json_encode(['error' => 'Selected products are no longer available. Please refresh the catalog.']);
+        echo json_encode(['error' => 'Cart is empty. Please add at least one product.']);
         exit;
     }
 
@@ -440,7 +416,6 @@ if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $items_summary .= "Packing Charges: +₹" . number_format($packing_fee, 2, '.', '') . "\n";
     }
 
-    // Generate sequential order ID matching website format
     $yr         = date("y");
     $max_res    = $conn->query("SELECT COALESCE(MAX(id), 0) AS max_id FROM orders");
     $next_num   = ($max_res && ($r = $max_res->fetch_assoc())) ? ((int)$r['max_id'] + 1) : 1;
@@ -452,7 +427,7 @@ if ($route === 'orders' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $stmt = $conn->prepare("INSERT INTO orders (order_code, cust_name, cust_phone, cust_city, items_text, total_amount, status, tracking_info) VALUES (?, ?, ?, ?, ?, ?, 'Pending Confirmation', ?)");
     if (!$stmt) {
         http_response_code(500);
-        echo json_encode(['error' => 'Database error while creating order.']);
+        echo json_encode(['error' => 'Database error while creating order: ' . $conn->error]);
         exit;
     }
 
